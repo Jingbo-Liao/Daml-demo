@@ -1,0 +1,111 @@
+-- Daml文件示例，用于测试Monaco Editor语法高亮
+
+module Main where
+
+import Daml.Script
+import qualified DA.List as DL
+import DA.Assert (assert)
+
+-- 定义一个Daml模板
+template MyContract
+  with
+    owner : Party
+    viewer : Party
+    content : Text
+  where
+    signatory owner -- 拥有者签名
+    observer viewer  -- 观察者可以看到合约但不能签名
+    
+    -- 定义一个选择（Choice），允许拥有者归档合约
+    choice ArchiveContract : ()
+      with
+        actor : Party
+      controller actor
+      do
+        -- ensure actor == owner -- 确保执行者是拥有者
+        debug "Archiving MyContract..."
+        assert (actor == owner)
+
+    -- 定义一个选择，允许拥有者更新内容
+    choice UpdateContent : ContractId MyContract
+      with
+        actor : Party
+        newContent : Text
+      controller actor
+      do
+        debug "Updating content..."
+        assert (actor == owner)
+        create this with content = newContent
+
+-- 定义一个Daml接口 (Daml 2.x feature)
+interface ITrade
+  view type View = { amount : Decimal, currency : Text }
+  where
+    nonconsuming choice ExecuteTrade : ContractId MyTrade
+      with
+        buyer : Party
+      controller buyer
+      -- ensure buyer == (view this).buyer // Example of ensuring logic
+
+-- 一个使用脚本（Script）来创建和演进合约的例子
+testScript : Script ()
+testScript = do
+  -- 分配一些参与方
+  alice <- allocateParty "Alice"
+  bob <- allocateParty "Bob"
+  charlie <- allocateParty "Charlie"
+
+  debug "--- Creating initial contract ---"
+  
+  -- 创建一个MyContract实例
+  contractId <- submit alice do
+    create MyContract with
+      owner = alice
+      viewer = bob
+      content = "Initial content of the contract."
+
+  debug $ "Contract created: " ++ show contractId
+
+  -- 演进合约：Bob尝试更新，应该失败（除非我们放松了ensure）
+  -- 这是一个期望失败的调用
+  -- submit bob do
+  --   exercise contractId UpdateContent with
+  --     actor = bob
+  --     newContent = "Bob's attempt to update."
+
+  -- 演进合约：Alice更新内容
+  updatedContractId <- submit alice do
+    exercise contractId UpdateContent with
+      actor = alice
+      newContent = "Updated content by Alice."
+
+  debug $ "Contract updated: " ++ show updatedContractId
+
+  -- 演进合约：Alice归档合约
+  submit alice do
+    exercise updatedContractId ArchiveContract with
+      actor = alice
+  
+  debug "--- Contract archived ---"
+
+  -- 简单的Daml数据类型和函数
+  data MyRecord = MyRecord
+    { fieldA : Int
+    , fieldB : Text
+    }
+
+  let myValue = MyRecord { fieldA = 42, fieldB = "Hello Daml" }
+  debug (show myValue)
+
+  -- 一个列表操作的例子
+  let numbers = [1, 2, 3, 4, 5]
+  let doubledNumbers = DL.map (\x -> x * 2) numbers
+  debug ("Doubled numbers: " ++ show doubledNumbers)
+
+  -- Haskell风格的注释也可以工作
+  {-
+  这是一个多行注释的例子。
+  它应该被正确高亮显示。
+  -}
+
+  return ()
